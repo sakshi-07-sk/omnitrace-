@@ -14,14 +14,15 @@ import FraudNetworkGraphScreen from './components/FraudNetworkGraphScreen';
 import CustomerDashboard from './components/CustomerDashboard';
 import EscrowHoldMonitor from './components/EscrowHoldMonitor';
 
-let API_BASE = localStorage.getItem('omnitrace_api_base') || (
+const INITIAL_API_BASE = localStorage.getItem('omnitrace_api_base') || (
   (window.location.hostname.endsWith('web.app') || window.location.hostname.endsWith('firebaseapp.com') || window.location.hostname.includes('firebase'))
-    ? 'http://localhost:8000/api'
+    ? 'http://127.0.0.1:8000/api'
     : '/api'
 );
 
 export default function App() {
   // Session & Authentication State
+  const [apiBase, setApiBase] = useState(INITIAL_API_BASE);
   const [token, setToken] = useState(localStorage.getItem('token') || '');
   const [user, setUser] = useState(() => {
     try {
@@ -31,6 +32,11 @@ export default function App() {
       return null;
     }
   });
+
+  const handleApiBaseChange = (nextBase) => {
+    setApiBase(nextBase);
+    localStorage.setItem('omnitrace_api_base', nextBase);
+  };
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [selectedAuthRole, setSelectedAuthRole] = useState('Bank Admin');
@@ -121,38 +127,38 @@ export default function App() {
 
   // Backend Polling & API Data Ingestion
   const fetchData = async () => {
-    if (!token) return;
+    if (!token || user?.role === 'Customer') return;
     try {
       // 1. Statistics & KPIs
-      const statsRes = await fetch(`${API_BASE}/models/stats`, { headers: getHeaders() });
+      const statsRes = await fetch(`${apiBase}/models/stats`, { headers: getHeaders() });
       if (statsRes.ok) {
         const statsData = await statsRes.json();
         setStats(statsData);
       }
 
       // 2. Active Transactions
-      const txsRes = await fetch(`${API_BASE}/transactions/history?limit=30`, { headers: getHeaders() });
+      const txsRes = await fetch(`${apiBase}/transactions/history?limit=30`, { headers: getHeaders() });
       if (txsRes.ok) {
         const txsData = await txsRes.json();
         setTransactions(txsData.transactions || []);
       }
 
       // 3. Alert Queue
-      const queueRes = await fetch(`${API_BASE}/transactions/queue`, { headers: getHeaders() });
+      const queueRes = await fetch(`${apiBase}/transactions/queue`, { headers: getHeaders() });
       if (queueRes.ok) {
         const queueData = await queueRes.json();
         setQueue(queueData || []);
       }
 
       // 4. Active Thresholds
-      const threshRes = await fetch(`${API_BASE}/models/thresholds`, { headers: getHeaders() });
+      const threshRes = await fetch(`${apiBase}/models/thresholds`, { headers: getHeaders() });
       if (threshRes.ok) {
         const threshData = await threshRes.json();
         setThresholds(threshData);
       }
 
       // 5. System Health
-      const healthRes = await fetch(`${API_BASE}/models/health`, { headers: getHeaders() });
+      const healthRes = await fetch(`${apiBase}/models/health`, { headers: getHeaders() });
       if (healthRes.ok) {
         const healthData = await healthRes.json();
         setSysHealth(healthData);
@@ -160,7 +166,7 @@ export default function App() {
 
       // 6. Monitored Escrows
       setEscrowsLoading(true);
-      const escrowsRes = await fetch(`${API_BASE}/transactions/escrows`, { headers: getHeaders() });
+      const escrowsRes = await fetch(`${apiBase}/transactions/escrows`, { headers: getHeaders() });
       if (escrowsRes.ok) {
         const escrowsData = await escrowsRes.json();
         setEscrows(escrowsData || []);
@@ -169,7 +175,7 @@ export default function App() {
 
       // 7. Users List (if Admin)
       if (user?.role === 'Admin') {
-        const usersRes = await fetch(`${API_BASE}/auth/users`, { headers: getHeaders() });
+        const usersRes = await fetch(`${apiBase}/auth/users`, { headers: getHeaders() });
         if (usersRes.ok) {
           const usersData = await usersRes.json();
           setUsersList(usersData || []);
@@ -187,7 +193,7 @@ export default function App() {
       const interval = setInterval(fetchData, 10000);
       return () => clearInterval(interval);
     }
-  }, [token]);
+  }, [token, apiBase, user?.role]);
 
   // Auth Handlers
   const handleLoginSuccess = (userData, authToken) => {
@@ -222,7 +228,7 @@ export default function App() {
   // Transaction Inspection & Adaptive Hold Verification
   const handleSelectTx = async (txId) => {
     try {
-      const response = await fetch(`${API_BASE}/explain/${txId}`, { headers: getHeaders() });
+      const response = await fetch(`${apiBase}/explain/${txId}`, { headers: getHeaders() });
       if (response.ok) {
         const data = await response.json();
         setSelectedTx(data);
@@ -234,7 +240,7 @@ export default function App() {
 
   const handleVerifyHold = async (txId, status, method, score) => {
     try {
-      const response = await fetch(`${API_BASE}/transactions/verify/${txId}`, {
+      const response = await fetch(`${apiBase}/transactions/verify/${txId}`, {
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify({ status, method, score })
@@ -255,7 +261,7 @@ export default function App() {
 
   const handleRevertEscrow = async (txId) => {
     try {
-      const res = await fetch(`${API_BASE}/transactions/revert/${txId}`, {
+      const res = await fetch(`${apiBase}/transactions/revert/${txId}`, {
         method: 'POST',
         headers: getHeaders()
       });
@@ -275,18 +281,46 @@ export default function App() {
 
   const handleResolveAlert = async (txId, action, notes) => {
     try {
-      const res = await fetch(`${API_BASE}/transactions/resolve/${txId}`, {
+      const res = await fetch(`${apiBase}/transactions/resolve/${txId}`, {
         method: 'POST',
         headers: getHeaders(),
-        body: JSON.stringify({ action, notes })
+        body: JSON.stringify({ action, comments: notes || '' })
       });
       if (res.ok) {
         playAlertSound('success');
         triggerToast(`Investigation ${txId} resolved: ${action}`);
         fetchData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        triggerToast(err.detail || 'Resolution could not be saved.');
       }
     } catch (e) {
       console.error("Resolve error", e);
+    }
+  };
+
+  const handleSimulateHighRiskTx = async () => {
+    try {
+      const res = await fetch(`${apiBase}/transactions/predict`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({
+          user_id: 'ACC001',
+          merchant_id: 'MERCH003',
+          amount: 85000.0,
+          transaction_type: 'UPI',
+          location: 'London',
+          device_id: 'DEV_NEW_SIM'
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        playAlertSound(data.status === 'Hold' || data.fraud_score >= 0.7 ? 'danger' : 'success');
+        triggerToast(`Scored ${data.transaction_id}: ${(data.fraud_score * 100).toFixed(1)}% Risk (${data.status})`);
+        fetchData();
+      }
+    } catch (e) {
+      console.error("Simulation error", e);
     }
   };
 
@@ -306,6 +340,8 @@ export default function App() {
           onClose={() => setShowAuthModal(false)}
           onLoginSuccess={handleLoginSuccess}
           initialRole={selectedAuthRole}
+          apiBase={apiBase}
+          onApiBaseChange={handleApiBaseChange}
         />
       </div>
     );
@@ -580,6 +616,7 @@ export default function App() {
               stats={stats} 
               sysHealth={sysHealth} 
               usersList={usersList} 
+              transactions={transactions}
               onRefresh={fetchData} 
             />
           )}
@@ -592,6 +629,8 @@ export default function App() {
               selectedTx={selectedTx} 
               onResolveTx={handleResolveAlert} 
               onVerifyHold={handleVerifyHold} 
+              onRefresh={fetchData}
+              onSimulateTx={handleSimulateHighRiskTx}
               nowTime={nowTime} 
             />
           )}
@@ -603,17 +642,21 @@ export default function App() {
           {activeTab === 'explainable-ai' && (
             <ExplainableAIScreen 
               transactions={transactions} 
+              apiBase={apiBase}
+              token={token}
             />
           )}
 
           {activeTab === 'network-graph' && (
-            <FraudNetworkGraphScreen />
+            <FraudNetworkGraphScreen apiBase={apiBase} token={token} />
           )}
 
           {activeTab === 'customer' && (
             <CustomerDashboard 
               user={user} 
               onSignOut={handleSignOut} 
+              apiBase={apiBase}
+              token={token}
             />
           )}
 

@@ -7,18 +7,21 @@ export default function FraudInvestigatorDashboard({
   selectedTx,
   onResolveTx,
   onVerifyHold,
+  onRefresh,
+  onSimulateTx,
   nowTime = Date.now() / 1000
 }) {
   // Filter States
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRisk, setFilterRisk] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
-  const [selectedTxnId, setSelectedTxnId] = useState('#TXN-85000-MUM');
-  
+  const [selectedTxnId, setSelectedTxnId] = useState('');
+  const [simulatingTx, setSimulatingTx] = useState(false);
+
   // Investigation modal / drawer state
   const [investigatingTx, setInvestigatingTx] = useState(null);
   const [investigationNotes, setInvestigationNotes] = useState('');
-  const [investigationAction, setInvestigationAction] = useState('Freeze Account');
+  const [investigationAction, setInvestigationAction] = useState('Confirm Fraud');
 
   // Adaptive 20-min Hold Drawer State
   const [activeHoldTx, setActiveHoldTx] = useState(null);
@@ -26,115 +29,79 @@ export default function FraudInvestigatorDashboard({
   const [otpCode, setOtpCode] = useState('');
   const [verifyingFace, setVerifyingFace] = useState(false);
 
-  // Realistic Indian Financial Transactions with INR formatting
+  // Realistic Indian Financial Transactions fallback when backend is offline/empty
   const defaultTxns = [
     {
-      id: '#TXN-85000-MUM',
-      customer: 'Arjun Singhania',
-      account: 'HDFC *4012',
-      amount: 85000,
-      score: 94,
+      id: 'TX_HOLD_FACE',
+      customer: 'Ramesh Chandra (ACC_VICTIM_1)',
+      account: 'ACC_VICTIM_1 -> Fake Electricity Board',
+      amount: 65000,
+      score: 92,
       riskLevel: 'Critical',
-      status: 'Escalated',
-      device: 'OnePlus 12 (Rooted)',
-      location: 'Mumbai, IN',
-      time: '02:30 AM IST',
-      channel: 'IMPS',
-      explanation: 'Nocturnal high-value transfer with impossible travel velocity and suspected 2-hop mule ring beneficiary.',
-      shap: [
-        { feature: 'Velocity Spike (1h)', impact: '+0.42', width: '84%', color: 'var(--color-danger)' },
-        { feature: 'New Device Fingerprint', impact: '+0.31', width: '62%', color: 'var(--soft-lavender)' },
-        { feature: 'Beneficiary Mule Link', impact: '+0.24', width: '48%', color: 'var(--muted-indigo)' }
-      ],
-      isHeld: true,
-      holdExpiresAt: nowTime + 920 // ~15 mins remaining
-    },
-    {
-      id: '#TXN-1480K-DEL',
-      customer: 'Vikramaditya Sharma',
-      account: 'ICICI *9901',
-      amount: 1480000,
-      score: 88,
-      riskLevel: 'Critical',
-      status: 'Under Review',
-      device: 'MacBook Pro (Unknown VPN)',
-      location: 'New Delhi, IN',
-      time: '03:14 AM IST',
-      channel: 'RTGS',
-      explanation: 'Single transaction exceeds 400% of 90-day moving average. VPN proxy masking geo-origin.',
-      shap: [
-        { feature: 'Amount z-Score', impact: '+0.39', width: '78%', color: 'var(--color-danger)' },
-        { feature: 'Anonymous Proxy Flag', impact: '+0.29', width: '58%', color: 'var(--soft-lavender)' },
-        { feature: 'Off-Hours Initiator', impact: '+0.21', width: '42%', color: 'var(--muted-indigo)' }
-      ],
-      isHeld: true,
-      holdExpiresAt: nowTime + 1140 // ~19 mins remaining
-    },
-    {
-      id: '#TXN-42910-BLR',
-      customer: 'Meera Deshmukh',
-      account: 'SBI *2219',
-      amount: 429100,
-      score: 79,
-      riskLevel: 'High',
-      status: 'Auto-Held',
-      device: 'Samsung Galaxy S24',
-      location: 'Bangalore, IN',
-      time: '04:02 AM IST',
-      channel: 'NEFT',
-      explanation: 'Repeated high-value outward transfers within 30 minutes following password reset event.',
-      shap: [
-        { feature: 'Post-Credential Velocity', impact: '+0.34', width: '68%', color: 'var(--color-warning)' },
-        { feature: 'Device Trust Degradation', impact: '+0.25', width: '50%', color: 'var(--soft-lavender)' },
-        { feature: 'New Beneficiary IFSC', impact: '+0.18', width: '36%', color: 'var(--muted-indigo)' }
-      ],
-      isHeld: true,
-      holdExpiresAt: nowTime + 650 // ~10 mins remaining
-    },
-    {
-      id: '#TXN-61200-HYD',
-      customer: 'Rohan Kulkarni',
-      account: 'Axis *8841',
-      amount: 612000,
-      score: 74,
-      riskLevel: 'High',
-      status: 'Queued',
-      device: 'Chrome on Windows 11',
-      location: 'Hyderabad, IN',
-      time: '04:45 AM IST',
+      status: 'Hold',
+      device: 'DEV_MOTO_G',
+      location: 'Delhi, IN',
+      time: 'Recent (IST)',
       channel: 'UPI',
-      explanation: 'Velocity surge exceeding daily UPI tier limits. Multiple split transfers detected.',
+      explanation: 'High amount transfer flagged for face authentication.',
       shap: [
-        { feature: 'Split Smurfing Cascade', impact: '+0.30', width: '60%', color: 'var(--color-warning)' },
-        { feature: 'Non-Standard Merchant MCC', impact: '+0.22', width: '44%', color: 'var(--soft-lavender)' },
-        { feature: 'Touch Biometric Outlier', impact: '+0.16', width: '32%', color: 'var(--muted-indigo)' }
+        { feature: 'Amount Outlier', impact: '+0.42', width: '84%', color: 'var(--color-danger)' },
+        { feature: 'Merchant Risk', impact: '+0.31', width: '62%', color: 'var(--soft-lavender)' },
+        { feature: 'Temporal Pattern', impact: '+0.19', width: '38%', color: 'var(--muted-indigo)' }
       ],
-      isHeld: false
-    },
-    {
-      id: '#TXN-19500-PUN',
-      customer: 'Ananya Chatterjee',
-      account: 'Kotak *6510',
-      amount: 195000,
-      score: 68,
-      riskLevel: 'Medium',
-      status: 'Queued',
-      device: 'iPhone 15 Pro',
-      location: 'Pune, IN',
-      time: '05:12 AM IST',
-      channel: 'UPI',
-      explanation: 'First-time international travel purchase without prior notification or card tokenization.',
-      shap: [
-        { feature: 'Cross-Border Inconsistency', impact: '+0.26', width: '52%', color: 'var(--soft-lavender)' },
-        { feature: 'MCC Risk Weight', impact: '+0.19', width: '38%', color: 'var(--muted-indigo)' },
-        { feature: 'Historical Spend Divergence', impact: '+0.14', width: '28%', color: 'var(--muted-indigo)' }
-      ],
-      isHeld: false
+      isHeld: true,
+      holdExpiresAt: nowTime + 720,
+      verificationMethod: 'Face ID',
+      isDemoFallback: true
     }
   ];
 
-  // Merge live transactions from backend if available
-  const allTxns = defaultTxns;
+  // Map real SQLite backend transactions/queue into unified UI records
+  const mapBackendTx = (t) => {
+    const scorePct = Math.round((t.fraud_score || 0) * 100);
+    const riskLevel = scorePct >= 85 ? 'Critical' : (scorePct >= 65 ? 'High' : 'Medium');
+    let parsedExplanations = [];
+    try {
+      parsedExplanations = typeof t.explanation === 'string' ? JSON.parse(t.explanation) : (t.explanation || []);
+    } catch {
+      parsedExplanations = [];
+    }
+    const isHeld = t.status === 'Hold';
+    return {
+      id: t.transaction_id,
+      customer: t.merchant_name ? `${t.user_id} -> ${t.merchant_name}` : t.user_id,
+      account: `${t.user_id} • ${t.merchant_id || ''}`,
+      amount: t.amount || 0,
+      score: scorePct,
+      riskLevel,
+      status: t.status || 'Pending',
+      device: t.device_id || 'Unknown',
+      location: t.location || 'India',
+      time: t.timestamp ? new Date(t.timestamp * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST' : 'Live',
+      channel: t.transaction_type || 'UPI',
+      explanation: parsedExplanations[0] || 'Flagged by OmniTrace Multi-Model Ensemble.',
+      shap: [
+        { feature: 'Neural Ensemble Risk', impact: `+${(t.fraud_score || 0).toFixed(2)}`, width: `${Math.min(100, scorePct)}%`, color: scorePct >= 85 ? 'var(--color-danger)' : 'var(--color-warning)' },
+        { feature: 'GNN Cycle Score', impact: `+${(t.gnn_score || 0).toFixed(2)}`, width: `${Math.min(100, Math.round((t.gnn_score || 0) * 100))}%`, color: 'var(--soft-lavender)' },
+        { feature: 'LSTM Velocity Score', impact: `+${(t.lstm_score || 0).toFixed(2)}`, width: `${Math.min(100, Math.round((t.lstm_score || 0) * 100))}%`, color: 'var(--muted-indigo)' }
+      ],
+      isHeld,
+      holdExpiresAt: t.hold_expires || (isHeld ? nowTime + 900 : null),
+      verificationMethod: t.verification_method || (t.amount > 50000 ? 'Face ID' : 'OTP'),
+      isDemoFallback: false
+    };
+  };
+
+  // Deduplicate queue + recent transactions, prioritizing held & pending queue items first
+  const mergedMap = new Map();
+  queue.forEach(t => mergedMap.set(t.transaction_id, mapBackendTx(t)));
+  transactions.forEach(t => {
+    if (!mergedMap.has(t.transaction_id)) mergedMap.set(t.transaction_id, mapBackendTx(t));
+  });
+
+  const liveTxns = Array.from(mergedMap.values());
+  const isLiveFeed = liveTxns.length > 0;
+  const allTxns = isLiveFeed ? liveTxns : defaultTxns;
 
   // Filtered transactions
   const filteredTxns = allTxns.filter(t => {
@@ -146,7 +113,20 @@ export default function FraudInvestigatorDashboard({
     return matchesSearch && matchesRisk && matchesStatus;
   });
 
-  const activeTxn = allTxns.find(t => t.id === selectedTxnId) || allTxns[0];
+  const activeTxn = allTxns.find(t => t.id === selectedTxnId) || filteredTxns[0] || allTxns[0];
+
+  // If App.jsx loaded live SHAP for activeTxn from /api/explain/{id}, render it!
+  const activeShapBars = (selectedTx && selectedTx.transaction_id === activeTxn?.id && selectedTx.shapley?.shap_values)
+    ? Object.entries(selectedTx.shapley.shap_values)
+        .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+        .slice(0, 4)
+        .map(([feat, val]) => ({
+          feature: feat.replace(/_/g, ' '),
+          impact: `${val >= 0 ? '+' : ''}${val.toFixed(3)}`,
+          width: `${Math.min(100, Math.round(Math.abs(val) * 220))}%`,
+          color: val >= 0 ? 'var(--color-danger)' : 'var(--color-safe)'
+        }))
+    : activeTxn?.shap || [];
 
   const formatINR = (val) => {
     return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val);
@@ -166,6 +146,13 @@ export default function FraudInvestigatorDashboard({
         setFaceConfidence(p);
       }
     }, 150);
+  };
+
+  const handleRunLiveSimulation = async () => {
+    if (!onSimulateTx || simulatingTx) return;
+    setSimulatingTx(true);
+    await onSimulateTx();
+    setSimulatingTx(false);
   };
 
   return (
@@ -190,7 +177,7 @@ export default function FraudInvestigatorDashboard({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -200,16 +187,29 @@ export default function FraudInvestigatorDashboard({
             background: 'var(--surface-charcoal)',
             border: '1px solid var(--panel-border)',
             fontSize: '0.78rem',
-            color: 'var(--text-secondary)'
+            color: isLiveFeed ? 'var(--color-safe)' : 'var(--color-warning)'
           }}>
-            <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: 'var(--color-safe)' }}></span>
-            <span>SLA Target: &lt; 5.0m</span>
+            <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: isLiveFeed ? 'var(--color-safe)' : 'var(--color-warning)' }}></span>
+            <span>{isLiveFeed ? `Live DB (${liveTxns.length} Txns)` : 'Demo Preview'}</span>
           </div>
+
+          {onSimulateTx && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={simulatingTx}
+              onClick={handleRunLiveSimulation}
+              style={{ fontSize: '0.825rem', padding: '6px 14px', borderColor: 'var(--primary-accent)' }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>bolt</span>
+              <span>{simulatingTx ? 'Scoring...' : 'Simulate High-Risk Tx'}</span>
+            </button>
+          )}
 
           <button
             type="button"
             className="btn-primary"
-            onClick={() => setSelectedTxnId('#TXN-85000-MUM')}
+            onClick={() => onRefresh && onRefresh()}
             style={{ fontSize: '0.825rem', padding: '6px 14px' }}
           >
             <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>refresh</span>
@@ -226,11 +226,13 @@ export default function FraudInvestigatorDashboard({
               Open Critical Cases
             </span>
             <span style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(196, 107, 118, 0.15)', color: 'var(--color-danger)', fontSize: '0.68rem', fontWeight: 600 }}>
-              +3 Last 1h
+              Score &ge; 85
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)' }}>14</span>
+            <span style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)' }}>
+              {allTxns.filter(t => t.riskLevel === 'Critical').length}
+            </span>
             <svg style={{ width: '80px', height: '28px', color: 'var(--color-danger)' }} fill="none" viewBox="0 0 80 32">
               <path d="M2 26 L16 22 L28 24 L42 14 L56 17 L78 6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
             </svg>
@@ -240,14 +242,16 @@ export default function FraudInvestigatorDashboard({
         <div className="surface-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-secondary)', fontWeight: 600, letterSpacing: '0.05em' }}>
-              High-Risk Alerts
+              Active 20m Holds / Queue
             </span>
             <span style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(201, 154, 91, 0.15)', color: 'var(--color-warning)', fontSize: '0.68rem', fontWeight: 600 }}>
               Queue Active
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)' }}>48</span>
+            <span style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)' }}>
+              {isLiveFeed ? queue.length : allTxns.filter(t => t.isHeld).length}
+            </span>
             <svg style={{ width: '80px', height: '28px', color: 'var(--soft-lavender)' }} fill="none" viewBox="0 0 80 32">
               <path d="M2 20 L18 18 L32 23 L48 12 L62 15 L78 10" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
             </svg>
@@ -356,7 +360,7 @@ export default function FraudInvestigatorDashboard({
           <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-secondary)', fontWeight: 600 }}>
             Status:
           </span>
-          {['ALL', 'Escalated', 'Under Review', 'Auto-Held', 'Queued'].map((s) => (
+          {['ALL', 'Hold', 'Pending', 'Approved', 'Declined'].map((s) => (
             <button
               key={s}
               type="button"
@@ -410,14 +414,17 @@ export default function FraudInvestigatorDashboard({
                 </tr>
               </thead>
               <tbody>
-                {filteredTxns.map((tx) => {
-                  const isSelected = tx.id === selectedTxnId;
+                {filteredTxns.slice(0, 20).map((tx) => {
+                  const isSelected = tx.id === activeTxn?.id;
                   const minutesLeft = tx.holdExpiresAt ? Math.max(0, Math.floor((tx.holdExpiresAt - nowTime) / 60)) : 0;
 
                   return (
                     <tr
                       key={tx.id}
-                      onClick={() => setSelectedTxnId(tx.id)}
+                      onClick={() => {
+                        setSelectedTxnId(tx.id);
+                        if (onSelectTx && !tx.isDemoFallback) onSelectTx(tx.id);
+                      }}
                       style={{
                         background: isSelected ? 'rgba(185, 191, 243, 0.08)' : 'transparent',
                         cursor: 'pointer'
@@ -528,10 +535,10 @@ export default function FraudInvestigatorDashboard({
               <span style={{ color: 'var(--soft-lavender)' }}>Log-Odds Impact</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {activeTxn.shap.map((s, idx) => (
+              {activeShapBars.map((s, idx) => (
                 <div key={idx}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: '2px' }}>
-                    <span>{s.feature}</span>
+                    <span style={{ textTransform: 'capitalize' }}>{s.feature}</span>
                     <span style={{ color: s.color, fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{s.impact}</span>
                   </div>
                   <div style={{ width: '100%', height: '5px', background: 'var(--surface-container-lowest)', borderRadius: '3px', overflow: 'hidden' }}>
@@ -580,7 +587,11 @@ export default function FraudInvestigatorDashboard({
             <button
               type="button"
               className="btn-danger"
-              onClick={() => alert(`Freeze protocol initiated for ${activeTxn.account}. Account quarantined.`)}
+              onClick={() => {
+                if (onResolveTx && !activeTxn.isDemoFallback) {
+                  onResolveTx(activeTxn.id, 'Confirm Fraud', 'Immediate account freeze initiated from forensic preview.');
+                }
+              }}
               style={{ flex: 1, justifyContent: 'center' }}
             >
               Freeze
@@ -682,10 +693,9 @@ export default function FraudInvestigatorDashboard({
                   value={investigationAction}
                   onChange={(e) => setInvestigationAction(e.target.value)}
                 >
-                  <option value="Freeze Account">Freeze Account & Quarantine Inflow</option>
-                  <option value="Escalate to L2 FIU">Escalate to L2 FIU-IND Compliance</option>
-                  <option value="Force Biometric Verification">Force 20-Min Biometric Face Hold</option>
-                  <option value="Dismiss False Positive">Dismiss Alert (Verified Safe)</option>
+                  <option value="Confirm Fraud">Confirm Fraud & Freeze Account</option>
+                  <option value="Escalate">Escalate to L2 FIU-IND Compliance</option>
+                  <option value="Dismiss Alert">Dismiss Alert (Verified Safe)</option>
                 </select>
               </div>
             </div>
@@ -703,8 +713,11 @@ export default function FraudInvestigatorDashboard({
                 type="button"
                 className="btn-primary"
                 onClick={() => {
-                  alert(`Case updated: ${investigatingTx.id} marked as [${investigationAction}]. Notes saved to audit ledger.`);
+                  if (onResolveTx && !investigatingTx.isDemoFallback) {
+                    onResolveTx(investigatingTx.id, investigationAction, investigationNotes || 'Resolved by investigator.');
+                  }
                   setInvestigatingTx(null);
+                  setInvestigationNotes('');
                 }}
               >
                 Submit Resolution
@@ -820,7 +833,11 @@ export default function FraudInvestigatorDashboard({
                 type="button"
                 className="btn-primary"
                 onClick={() => {
-                  alert(`Transaction ${activeHoldTx.id} verified! Risk score recalculated from ${activeHoldTx.score} to 32. Transaction RELEASED & APPROVED.`);
+                  const method = faceConfidence > 0 ? 'Face ID' : (otpCode ? 'OTP' : (activeHoldTx.verificationMethod || 'Face ID'));
+                  const score = faceConfidence > 0 ? Number((faceConfidence / 100).toFixed(3)) : 0.98;
+                  if (onVerifyHold && !activeHoldTx.isDemoFallback) {
+                    onVerifyHold(activeHoldTx.id, 'Verified', method, score);
+                  }
                   setActiveHoldTx(null);
                 }}
                 style={{ flex: 1, justifyContent: 'center', background: 'var(--color-safe)', borderColor: 'rgba(94, 158, 130, 0.4)' }}
@@ -832,7 +849,10 @@ export default function FraudInvestigatorDashboard({
                 type="button"
                 className="btn-danger"
                 onClick={() => {
-                  alert(`Transaction ${activeHoldTx.id} failed verification. Risk score elevated to 99. Transaction BLOCKED permanently.`);
+                  const method = activeHoldTx.verificationMethod || 'Face ID';
+                  if (onVerifyHold && !activeHoldTx.isDemoFallback) {
+                    onVerifyHold(activeHoldTx.id, 'Unverified', method, 0.12);
+                  }
                   setActiveHoldTx(null);
                 }}
                 style={{ flex: 1, justifyContent: 'center' }}

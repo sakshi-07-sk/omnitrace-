@@ -1,36 +1,89 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+
+const ROLE_DEMO_CREDS = {
+  'Bank Admin': { email: 'admin@omnitrace.com', password: 'admin123', backendRole: 'Admin' },
+  'Bank Administrator': { email: 'admin@omnitrace.com', password: 'admin123', backendRole: 'Admin' },
+  'Fraud Investigator': { email: 'investigator@omnitrace.com', password: 'inv123', backendRole: 'Investigator' },
+  'Customer': { email: 'customer@omnitrace.com', password: 'cust123', backendRole: 'Customer' }
+};
 
 export default function AuthModal({
   isOpen,
   onClose,
   onLoginSuccess,
-  apiBase = '/api'
+  initialRole = 'Fraud Investigator',
+  apiBase = '/api',
+  onApiBaseChange
 }) {
-  const [selectedRole, setSelectedRole] = useState('Fraud Investigator');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [selectedRole, setSelectedRole] = useState(initialRole || 'Fraud Investigator');
+  const [email, setEmail] = useState('investigator@omnitrace.com');
+  const [password, setPassword] = useState('inv123');
   const [showPassword, setShowPassword] = useState(false);
   const [isSignup, setIsSignup] = useState(false);
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [backendStatus, setBackendStatus] = useState('checking'); // 'checking' | 'online' | 'offline'
+  const [showGatewayConfig, setShowGatewayConfig] = useState(false);
+  const [gatewayDraft, setGatewayDraft] = useState(apiBase);
+
+  useEffect(() => {
+    setGatewayDraft(apiBase);
+  }, [apiBase]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const mappedRole = initialRole === 'Bank Administrator' ? 'Bank Admin' : (initialRole || 'Fraud Investigator');
+    setSelectedRole(mappedRole);
+    const creds = ROLE_DEMO_CREDS[mappedRole] || ROLE_DEMO_CREDS['Fraud Investigator'];
+    setEmail(creds.email);
+    setPassword(creds.password);
+    setErrorMsg('');
+  }, [isOpen, initialRole]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setBackendStatus('checking');
+    fetch(`${apiBase}/healthz`)
+      .then(res => (res.ok ? res.json() : Promise.reject(new Error('Unhealthy'))))
+      .then(() => {
+        if (active) setBackendStatus('online');
+      })
+      .catch(() => {
+        if (active) setBackendStatus('offline');
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, apiBase]);
 
   if (!isOpen) return null;
 
   const handleRoleSelect = (role) => {
     setSelectedRole(role);
     setErrorMsg('');
-    // Auto-fill demo credentials for seamless testing
-    if (role === 'Bank Administrator' || role === 'Bank Admin') {
-      setEmail('admin@omnitrace.io');
-      setPassword('admin123');
-    } else if (role === 'Fraud Investigator') {
-      setEmail('analyst@omnitrace.io');
-      setPassword('investigator123');
-    } else {
-      setEmail('customer@omnitrace.io');
-      setPassword('customer123');
+    const creds = ROLE_DEMO_CREDS[role] || ROLE_DEMO_CREDS['Fraud Investigator'];
+    setEmail(creds.email);
+    setPassword(creds.password);
+  };
+
+  const loginWithForm = async (username, pwd) => {
+    const formBody = new URLSearchParams();
+    formBody.append('username', username);
+    formBody.append('password', pwd);
+
+    const res = await fetch(`${apiBase}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: formBody.toString()
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || data.message || 'Authentication failed. Please verify credentials.');
     }
+    return data;
   };
 
   const handleSubmit = async (e) => {
@@ -39,45 +92,54 @@ export default function AuthModal({
     setLoading(true);
 
     try {
-      const endpoint = isSignup ? `${apiBase}/auth/register` : `${apiBase}/auth/login`;
-      const payload = isSignup ? {
-        email,
-        password,
-        full_name: fullName || (selectedRole === 'Customer' ? 'Arjun Singhania' : 'OmniTrace Specialist'),
-        role: selectedRole === 'Bank Admin' ? 'Admin' : (selectedRole === 'Fraud Investigator' ? 'Investigator' : 'Customer')
-      } : {
-        email,
-        password
-      };
+      const roleInfo = ROLE_DEMO_CREDS[selectedRole] || ROLE_DEMO_CREDS['Fraud Investigator'];
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || data.message || 'Authentication failed. Please verify credentials.');
+      if (isSignup) {
+        const regRes = await fetch(`${apiBase}/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email,
+            password,
+            full_name: fullName || (selectedRole === 'Customer' ? 'Arjun Singhania' : 'OmniTrace Specialist'),
+            role: roleInfo.backendRole
+          })
+        });
+        const regData = await regRes.json().catch(() => ({}));
+        if (!regRes.ok) {
+          throw new Error(regData.detail || regData.message || 'Registration failed.');
+        }
       }
 
-      // Store in localStorage
-      localStorage.setItem('token', data.access_token || 'demo-token');
+      const data = await loginWithForm(email, password);
       const userObj = {
-        email: data.email || email,
-        username: data.username || email.split('@')[0],
+        email: data.username || email,
+        username: data.username || email,
         full_name: data.full_name || fullName || (selectedRole === 'Customer' ? 'Arjun Singhania' : 'OmniTrace Specialist'),
-        role: data.role || (selectedRole === 'Bank Admin' ? 'Admin' : (selectedRole === 'Fraud Investigator' ? 'Investigator' : 'Customer'))
+        role: data.role || roleInfo.backendRole
       };
+
+      localStorage.setItem('token', data.access_token);
       localStorage.setItem('user', JSON.stringify(userObj));
 
-      onLoginSuccess(data.access_token || 'demo-token', userObj);
+      onLoginSuccess(userObj, data.access_token);
       onClose();
     } catch (err) {
-      setErrorMsg(err.message);
+      const msg = err.message === 'Failed to fetch'
+        ? `Cannot reach backend at ${apiBase}. Make sure FastAPI is running on port 8000.`
+        : err.message;
+      setErrorMsg(msg);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSaveGateway = () => {
+    const cleaned = gatewayDraft.trim().replace(/\/+$/, '');
+    if (cleaned && onApiBaseChange) {
+      onApiBaseChange(cleaned);
+    }
+    setShowGatewayConfig(false);
   };
 
   return (
@@ -238,7 +300,7 @@ export default function AuthModal({
               <input
                 type="email"
                 required
-                placeholder="analyst@omnitrace.io"
+                placeholder="investigator@omnitrace.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="form-input"
@@ -338,25 +400,74 @@ export default function AuthModal({
           </button>
         </div>
 
-        {/* SSO & Hardware Key badge */}
+        {/* SSO & Backend Gateway Status */}
         <div style={{
           marginTop: '20px',
           padding: '10px 14px',
           borderRadius: '8px',
           background: 'var(--surface-elevated)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
           fontSize: '0.75rem',
           color: 'var(--text-secondary)'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span className="material-symbols-outlined" style={{ color: 'var(--color-safe)', fontSize: '16px' }}>
-              verified_user
-            </span>
-            <span>Hardware Token / SSO Protected</span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span
+                style={{
+                  width: '8px',
+                  height: '8px',
+                  borderRadius: '50%',
+                  background: backendStatus === 'online' ? 'var(--color-safe)' : (backendStatus === 'checking' ? 'var(--color-warning)' : 'var(--color-danger)')
+                }}
+              />
+              <span>
+                {backendStatus === 'online' ? 'Backend Online' : (backendStatus === 'checking' ? 'Checking Backend...' : 'Backend Offline')}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowGatewayConfig(!showGatewayConfig)}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--soft-lavender)',
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textDecoration: 'underline'
+              }}
+            >
+              {showGatewayConfig ? 'Hide Gateway' : 'API Gateway'}
+            </button>
           </div>
-          <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>key</span>
+
+          {showGatewayConfig && (
+            <div style={{ marginTop: '10px', display: 'flex', gap: '6px' }}>
+              <input
+                type="text"
+                value={gatewayDraft}
+                onChange={(e) => setGatewayDraft(e.target.value)}
+                placeholder="http://127.0.0.1:8000/api"
+                className="form-input"
+                style={{ fontSize: '0.75rem', padding: '6px 10px', flex: 1 }}
+              />
+              <button
+                type="button"
+                onClick={handleSaveGateway}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '6px',
+                  background: 'var(--primary-accent)',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Apply
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

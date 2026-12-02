@@ -117,7 +117,7 @@ EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
 @router.post("/register")
 def register(request: UserRegisterRequest):
-    allowed_roles = ["Admin", "Investigator", "SysAdmin"]
+    allowed_roles = ["Admin", "Investigator", "SysAdmin", "Customer"]
     if request.role not in allowed_roles:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

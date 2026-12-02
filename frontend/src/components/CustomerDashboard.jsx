@@ -1,28 +1,87 @@
 import React, { useState, useEffect } from 'react';
 
-export default function CustomerDashboard({ user = null, onSignOut }) {
-  const customerName = user?.full_name || 'Aarav Sharma';
+export default function CustomerDashboard({ user = null, onSignOut, apiBase = '/api', token = '' }) {
+  const customerName = user?.full_name || 'Arjun Singhania';
   const customerAccount = user?.account_number || 'HDFC •••• 8912';
 
-  // 20-Minute Hold Simulation State
+  // 20-Minute Hold Simulation / Live State
   const [heldTransaction, setHeldTransaction] = useState({
     id: 'TX_HOLD_FACE',
-    amount: 85000,
-    merchant: 'Gold & Diamond Vault Mumbai',
-    channel: 'IMPS Outward',
-    timestamp: '2026-11-30 03:12:05 IST',
-    expiresInSeconds: 840, // 14 minutes remaining
+    amount: 65000,
+    merchant: 'Fake Electricity Board',
+    channel: 'UPI',
+    timestamp: 'Live',
+    expiresInSeconds: 720,
     method: 'Face ID',
     status: 'Pending Verification',
-    reason: 'Unusual high-value precious metals transaction initiated outside standard operating hours.'
+    reason: 'High amount transfer flagged for adaptive biometric or OTP verification.'
   });
 
-  const [timerSeconds, setTimerSeconds] = useState(840);
+  const [timerSeconds, setTimerSeconds] = useState(720);
   const [verificationModalOpen, setVerificationModalOpen] = useState(false);
   const [verificationStage, setVerificationStage] = useState('idle'); // 'idle', 'scanning', 'success', 'failed'
-  const [otpInput, setOtpInput] = useState(['', '', '', '', '', '']);
   const [alertDismissed, setAlertDismissed] = useState(false);
   const [notificationMsg, setNotificationMsg] = useState(null);
+
+  // Customer Transaction History
+  const [transactions, setTransactions] = useState([
+    { id: 'TX-9102-BLR', date: 'Today, 02:44 AM', merchant: 'QuickCoins Crypto OTC', channel: 'UPI Instant', amount: 485000, type: 'debit', status: 'Blocked', risk: 'CRITICAL', note: 'Blocked by neural engine (ATO flag)' },
+    { id: 'TX_HOLD_FACE', date: 'Today, 03:12 AM', merchant: 'Fake Electricity Board', channel: 'UPI', amount: 65000, type: 'debit', status: 'On Hold (20m)', risk: 'HIGH', note: 'Pending customer biometric verification' }
+  ]);
+
+  const fetchCustomerOverview = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${apiBase}/transactions/customer/overview`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.holds) && data.holds.length > 0) {
+        const h = data.holds[0];
+        const rem = h.hold_expires ? Math.max(0, Math.floor(h.hold_expires - Date.now() / 1000)) : 720;
+        let reasonText = 'Unusual high-risk transaction placed on 20-minute adaptive hold.';
+        try {
+          const parsed = typeof h.explanation === 'string' ? JSON.parse(h.explanation) : h.explanation;
+          if (Array.isArray(parsed) && parsed[0]) reasonText = parsed[0];
+        } catch {}
+        setHeldTransaction({
+          id: h.transaction_id,
+          amount: h.amount || 0,
+          merchant: h.merchant_name || h.merchant_id,
+          channel: h.transaction_type || 'UPI',
+          timestamp: h.timestamp ? new Date(h.timestamp * 1000).toLocaleString('en-IN') + ' IST' : 'Live',
+          expiresInSeconds: rem,
+          method: h.verification_method || 'Face ID',
+          status: 'Pending Verification',
+          reason: reasonText
+        });
+        setTimerSeconds(rem);
+      } else {
+        setHeldTransaction(null);
+      }
+
+      if (Array.isArray(data.transactions) && data.transactions.length > 0) {
+        setTransactions(data.transactions.slice(0, 8).map(t => ({
+          id: t.transaction_id,
+          date: t.timestamp ? new Date(t.timestamp * 1000).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Live',
+          merchant: t.merchant_name || t.merchant_id,
+          channel: t.transaction_type || 'UPI',
+          amount: t.amount || 0,
+          type: 'debit',
+          status: t.status === 'Hold' ? 'On Hold (20m)' : t.status,
+          risk: (t.fraud_score || 0) >= 0.85 ? 'CRITICAL' : ((t.fraud_score || 0) >= 0.45 ? 'HIGH' : 'LOW'),
+          note: t.verification_status ? `Verification: ${t.verification_status}` : `Risk Score: ${Math.round((t.fraud_score || 0) * 100)}/100`
+        })));
+      }
+    } catch {
+      // Fallback to preview state if backend offline
+    }
+  };
+
+  useEffect(() => {
+    fetchCustomerOverview();
+  }, [token, apiBase]);
 
   // Countdown timer effect
   useEffect(() => {
@@ -39,15 +98,6 @@ export default function CustomerDashboard({ user = null, onSignOut }) {
     return `${mins.toString().padStart(2, '0')}:${remainder.toString().padStart(2, '0')}`;
   };
 
-  // Customer Transaction History
-  const [transactions, setTransactions] = useState([
-    { id: 'TX-9102-BLR', date: 'Today, 02:44 AM', merchant: 'QuickCoins Crypto OTC', channel: 'UPI Instant', amount: 485000, type: 'debit', status: 'Blocked', risk: 'CRITICAL', note: 'Blocked by neural engine (ATO flag)' },
-    { id: 'TX_HOLD_FACE', date: 'Today, 03:12 AM', merchant: 'Gold & Diamond Vault Mumbai', channel: 'IMPS Outward', amount: 85000, type: 'debit', status: 'On Hold (20m)', risk: 'HIGH', note: 'Pending customer biometric verification' },
-    { id: 'TX-5519-BLR', date: 'Yesterday, 08:30 PM', merchant: 'Swiggy Instamart', channel: 'UPI Intent', amount: 1420, type: 'debit', status: 'Completed', risk: 'LOW', note: 'Routine grocery order' },
-    { id: 'TX-3291-DEL', date: '28 Nov 2026', merchant: 'Apple Store Mumbai BKC', channel: 'Credit Card', amount: 134900, type: 'debit', status: 'Completed', risk: 'LOW', note: 'Biometrics confirmed on device' },
-    { id: 'TX-1182-MUM', date: '26 Nov 2026', merchant: 'Infosys Payroll Deposit', channel: 'NEFT Inward', amount: 195000, type: 'credit', status: 'Completed', risk: 'SAFE', note: 'Monthly salary disbursement' }
-  ]);
-
   // Trusted Devices
   const trustedDevices = [
     { name: 'iPhone 15 Pro (Primary)', location: 'Bengaluru, India', lastActive: 'Active Now', trusted: true, ip: '49.207.214.11' },
@@ -55,27 +105,63 @@ export default function CustomerDashboard({ user = null, onSignOut }) {
     { name: 'Unrecognized Android 14', location: 'Hyderabad, India', lastActive: 'Flagged Today (02:44 AM)', trusted: false, ip: '103.211.54.19 (Proxy)' }
   ];
 
-  // Handle Biometric Simulation
+  // Handle Biometric Simulation & Persist Verification to Backend
   const runBiometricScan = () => {
     setVerificationStage('scanning');
-    setTimeout(() => {
+    setTimeout(async () => {
+      if (token && heldTransaction?.id) {
+        try {
+          await fetch(`${apiBase}/transactions/verify/${heldTransaction.id}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              status: 'Verified',
+              method: heldTransaction.method || 'Face ID',
+              score: 0.994
+            })
+          });
+        } catch {}
+      }
       setVerificationStage('success');
-      // Update transaction status
-      setTransactions(prev => prev.map(t => t.id === 'TX_HOLD_FACE' ? { ...t, status: 'Verified & Approved', risk: 'SAFE', note: 'Customer passed Face ID verification' } : t));
-      setHeldTransaction(prev => ({ ...prev, status: 'Verified', expiresInSeconds: 0 }));
-      setNotificationMsg('Identity Verified! Transaction ₹85,000 has been released and approved.');
+      const verifiedAmt = heldTransaction?.amount || 0;
+      const verifiedId = heldTransaction?.id;
+      setTransactions(prev => prev.map(t => t.id === verifiedId ? { ...t, status: 'Verified & Approved', risk: 'SAFE', note: 'Customer passed Face ID verification' } : t));
+      setHeldTransaction(prev => prev ? ({ ...prev, status: 'Verified', expiresInSeconds: 0 }) : null);
+      setNotificationMsg(`Identity Verified! Transaction ₹${verifiedAmt.toLocaleString('en-IN')} (${verifiedId}) has been released and approved.`);
       setTimeout(() => {
         setVerificationModalOpen(false);
         setVerificationStage('idle');
-      }, 2000);
-    }, 2500);
+        fetchCustomerOverview();
+      }, 1800);
+    }, 2000);
   };
 
-  const handleReportFraud = () => {
-    setTransactions(prev => prev.map(t => t.id === 'TX_HOLD_FACE' ? { ...t, status: 'Declined (Fraud)', risk: 'CRITICAL', note: 'Reported unauthorized by customer' } : t));
+  const handleReportFraud = async () => {
+    const reportedId = heldTransaction?.id;
+    if (token && reportedId) {
+      try {
+        await fetch(`${apiBase}/transactions/verify/${reportedId}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            status: 'Unverified',
+            method: heldTransaction?.method || 'Face ID',
+            score: 0.05
+          })
+        });
+      } catch {}
+    }
+    setTransactions(prev => prev.map(t => t.id === reportedId ? { ...t, status: 'Declined (Fraud)', risk: 'CRITICAL', note: 'Reported unauthorized by customer' } : t));
     setHeldTransaction(null);
     setVerificationModalOpen(false);
-    setNotificationMsg('Transaction Reported! Your card & netbanking have been temporarily locked for security.');
+    setNotificationMsg(`Transaction ${reportedId} Reported! Blocked permanently & risk score elevated to 99%.`);
+    fetchCustomerOverview();
   };
 
   return (
@@ -515,7 +601,7 @@ export default function CustomerDashboard({ user = null, onSignOut }) {
                 {verificationStage === 'success' ? 'Verification Succeeded' : 'Face Biometric Authentication'}
               </h2>
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted-blue-grey)' }}>
-                Confirming transfer of <strong>₹85,000</strong> to <strong>Gold & Diamond Vault Mumbai</strong>
+                Confirming transfer of <strong>₹{(heldTransaction?.amount || 0).toLocaleString('en-IN')}</strong> to <strong>{heldTransaction?.merchant || 'Merchant'}</strong>
               </p>
             </div>
 

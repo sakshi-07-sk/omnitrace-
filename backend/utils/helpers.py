@@ -166,7 +166,8 @@ def init_db():
     users_to_seed = [
         ("admin@omnitrace.com", hash_password("admin123"), "Admin", "Chief Risk Officer"),
         ("investigator@omnitrace.com", hash_password("inv123"), "Investigator", "Fraud Analyst Specialist"),
-        ("sysadmin@omnitrace.com", hash_password("sys123"), "SysAdmin", "Systems Infrastructure Lead")
+        ("sysadmin@omnitrace.com", hash_password("sys123"), "SysAdmin", "Systems Infrastructure Lead"),
+        ("customer@omnitrace.com", hash_password("cust123"), "Customer", "Arjun Singhania")
     ]
     cursor.executemany("INSERT OR IGNORE INTO auth_users VALUES (?, ?, ?, ?)", users_to_seed)
 

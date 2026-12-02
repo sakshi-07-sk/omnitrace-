@@ -138,7 +138,7 @@ def report_scam_api(
 def verify_transaction_api(
     transaction_id: str,
     payload: VerifyInput,
-    current_user: dict = Depends(RoleChecker(["Investigator", "Admin"]))
+    current_user: dict = Depends(RoleChecker(["Investigator", "Admin", "Customer"]))
 ):
     """Verifies a transaction on adaptive hold using Face ID or OTP verification."""
     success = tx_service.verify_transaction(
@@ -154,3 +154,31 @@ def verify_transaction_api(
             detail="Transaction not found or already verified/expired."
         )
     return {"message": f"Transaction {transaction_id} verification processed successfully as {payload.status}."}
+
+
+@router.get("/customer/overview")
+def get_customer_overview(
+    current_user: dict = Depends(RoleChecker(["Customer", "Investigator", "Admin"]))
+):
+    """Returns real recent transactions and active 20-minute adaptive holds for the Customer Portal."""
+    tx_service._check_and_expire_holds()
+    from backend.utils.helpers import get_db_connection
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT * FROM transactions
+        WHERE status = 'Hold'
+        ORDER BY timestamp DESC LIMIT 5
+    """)
+    holds = [dict(r) for r in cursor.fetchall()]
+
+    cursor.execute("""
+        SELECT * FROM transactions
+        ORDER BY timestamp DESC LIMIT 20
+    """)
+    recent = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return {
+        "holds": holds,
+        "transactions": recent
+    }

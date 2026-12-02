@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
-export default function FraudNetworkGraphScreen() {
-  const [selectedCluster, setSelectedCluster] = useState('mule-ring-4');
+export default function FraudNetworkGraphScreen({ apiBase = '/api', token = '' }) {
+  const [selectedCluster, setSelectedCluster] = useState('live-db-topology');
   const [selectedNode, setSelectedNode] = useState(null);
   const [depth, setDepth] = useState('2-hop');
   const [filterTypes, setFilterTypes] = useState({
@@ -13,9 +13,35 @@ export default function FraudNetworkGraphScreen() {
   });
   const [zoomLevel, setZoomLevel] = useState(1);
   const [actionNotice, setActionNotice] = useState(null);
+  const [liveTxns, setLiveTxns] = useState([]);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch(`${apiBase}/investigation/network-graph`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data && Array.isArray(data.transactions) && data.transactions.length > 0) {
+          setLiveTxns(data.transactions);
+        }
+      })
+      .catch(() => {});
+  }, [apiBase, token]);
+
+  const liveTotalValue = liveTxns.reduce((sum, t) => sum + (t.amount || 0), 0);
 
   // Clusters data
   const clusters = [
+    ...(liveTxns.length > 0 ? [{
+      id: 'live-db-topology',
+      name: `Live SQLite Flagged Ring (${liveTxns.length} Txns)`,
+      totalValue: liveTotalValue,
+      riskLevel: 'CRITICAL',
+      nodesCount: Math.min(18, liveTxns.length * 3),
+      edgesCount: Math.min(24, liveTxns.length * 2),
+      description: 'Real-time entity relationships extracted directly from flagged SQLite transactions, accounts, devices, and merchants.'
+    }] : []),
     {
       id: 'mule-ring-4',
       name: 'Syndicate Ring #4 (Bangalore-Hyderabad OTC)',
@@ -45,8 +71,79 @@ export default function FraudNetworkGraphScreen() {
     }
   ];
 
-  // Nodes for Ring #4
-  const allNodes = [
+  // Build live graph nodes/edges when live-db-topology is selected
+  const buildLiveGraph = () => {
+    const slice = liveTxns.slice(0, 5);
+    const nodeMap = new Map();
+    const edges = [];
+
+    slice.forEach((tx, idx) => {
+      const yBase = 85 + idx * 95;
+      const risk = tx.fraud_score || 0.85;
+      const lvl = risk >= 0.85 ? 'CRITICAL' : 'HIGH';
+
+      if (!nodeMap.has(tx.user_id)) {
+        nodeMap.set(tx.user_id, {
+          id: tx.user_id,
+          label: tx.user_id,
+          type: 'account',
+          x: 150,
+          y: yBase,
+          risk,
+          level: lvl,
+          details: `Origin Account ${tx.user_id} in ${tx.location || 'India'}`
+        });
+      }
+      if (!nodeMap.has(tx.transaction_id)) {
+        nodeMap.set(tx.transaction_id, {
+          id: tx.transaction_id,
+          label: `${tx.transaction_id} (₹${Math.round(tx.amount).toLocaleString('en-IN')})`,
+          type: 'transaction',
+          x: 430,
+          y: yBase,
+          risk,
+          level: lvl,
+          details: `Status: ${tx.status} • Score: ${(risk * 100).toFixed(1)}%`
+        });
+      }
+      const merchKey = tx.merchant_id || tx.merchant_name || `M_${idx}`;
+      if (!nodeMap.has(merchKey)) {
+        nodeMap.set(merchKey, {
+          id: merchKey,
+          label: tx.merchant_name || merchKey,
+          type: 'merchant',
+          x: 710,
+          y: yBase,
+          risk,
+          level: lvl,
+          details: `Recipient Merchant/Mule ${tx.merchant_name || merchKey}`
+        });
+      }
+      if (tx.device_id && !nodeMap.has(tx.device_id)) {
+        nodeMap.set(tx.device_id, {
+          id: tx.device_id,
+          label: tx.device_id,
+          type: 'device',
+          x: 290,
+          y: Math.max(40, yBase - 35),
+          risk: 0.78,
+          level: 'HIGH',
+          details: `Device Fingerprint ${tx.device_id}`
+        });
+      }
+
+      edges.push({ from: tx.user_id, to: tx.transaction_id, label: `₹${Math.round(tx.amount).toLocaleString('en-IN')}` });
+      edges.push({ from: tx.transaction_id, to: merchKey, label: tx.status });
+      if (tx.device_id) {
+        edges.push({ from: tx.device_id, to: tx.user_id, label: 'Session' });
+      }
+    });
+
+    return { nodes: Array.from(nodeMap.values()), edges };
+  };
+
+  // Fallback Nodes for Ring #4
+  const staticNodes = [
     // Accounts
     { id: 'acc-primary', label: 'ACC-8912 (Aarav Sharma)', type: 'account', x: 420, y: 260, risk: 0.94, level: 'CRITICAL', details: 'Origin Victim Account (ATO Compromised). ₹4.85L cleared via UPI.' },
     { id: 'acc-mule-1', label: 'ACC-3310 (Mule Node A)', type: 'account', x: 270, y: 150, risk: 0.92, level: 'CRITICAL', details: 'Mule Account opened 3 days ago. Zero historical salary credits.' },
@@ -73,7 +170,7 @@ export default function FraudNetworkGraphScreen() {
   ];
 
   // Edges connecting nodes
-  const allEdges = [
+  const staticEdges = [
     { from: 'acc-primary', to: 'tx-1', label: 'Outward Debit' },
     { from: 'tx-1', to: 'acc-mule-1', label: 'Layer 1 Hop' },
     { from: 'acc-primary', to: 'tx-2', label: 'Outward Debit' },
@@ -89,6 +186,10 @@ export default function FraudNetworkGraphScreen() {
     { from: 'dev-2', to: 'loc-pune', label: 'Cellular Geo' },
     { from: 'acc-mule-3', to: 'acc-mule-4', label: 'Rapid Dispersal' }
   ];
+
+  const liveGraph = (selectedCluster === 'live-db-topology' && liveTxns.length > 0) ? buildLiveGraph() : null;
+  const allNodes = liveGraph ? liveGraph.nodes : staticNodes;
+  const allEdges = liveGraph ? liveGraph.edges : staticEdges;
 
   // Filter nodes based on active type checkboxes
   const visibleNodes = allNodes.filter(n => filterTypes[n.type]);

@@ -4,30 +4,49 @@ export default function BankAdminDashboard({
   stats,
   sysHealth,
   usersList = [],
+  transactions = [],
   onRefresh
 }) {
   const [timeRange, setTimeRange] = useState('24H');
   const [teamSearch, setTeamSearch] = useState('');
 
-  // Default / fallback data matching the institutional fintech reference
-  const totalVolume = '₹4,892.4 Cr';
-  const fraudAlertsCount = stats?.active_alerts || 3412;
-  const criticalCount = 142;
-  const preventionRate = '99.4%';
-  const avgLatency = '11.4ms';
+  const kpis = stats?.kpis;
+  const isLive = Boolean(kpis);
+  const totalTxCount = kpis?.total_transactions ?? 0;
+  const fraudPreventedInr = kpis?.fraud_prevented_inr ?? 0;
+  const totalVolume = isLive
+    ? `₹${fraudPreventedInr.toLocaleString('en-IN', { maximumFractionDigits: 0 })} (${totalTxCount} Txns)`
+    : '₹4,892.4 Cr (Demo)';
+  const fraudAlertsCount = isLive ? (kpis.pending_alerts ?? 0) : 3412;
+  const criticalCount = isLive
+    ? transactions.filter(t => (t.fraud_score || 0) >= 0.85 || t.status === 'Hold').length
+    : 142;
+  const fprVal = kpis?.false_positive_rate ?? 3.24;
+  const preventionRate = isLive ? `${(100 - fprVal).toFixed(1)}%` : '99.4%';
+  const avgLatency = isLive ? `${kpis.average_latency_ms}ms` : '11.4ms';
 
-  // Team analysts sample with realistic Indian operational data
-  const analysts = [
-    { name: 'Aarav Mehta', role: 'Senior Analyst', spec: 'GNN Ring & Mule Networks', cases: 14, sla: '12m', status: 'ACTIVE' },
-    { name: 'Priya Nair', role: 'Lead Investigator', spec: 'Cross-Border Wire / SWIFT', cases: 19, sla: '18m', status: 'HIGH LOAD' },
-    { name: 'Rohan Kulkarni', role: 'Fraud Specialist', spec: 'UPI & Instant Settlement', cases: 9, sla: '9m', status: 'ACTIVE' },
-    { name: 'Sneha Iyer', role: 'Forensic Analyst', spec: 'Account Takeover (ATO)', cases: 11, sla: '14m', status: 'ACTIVE' },
-    { name: 'Aditya Verma', role: 'Risk Officer', spec: 'Card-Not-Present (CNP)', cases: 7, sla: '11m', status: 'ACTIVE' }
-  ];
+  // Use live DB users if loaded, otherwise operational demo team
+  const analysts = usersList.length > 0
+    ? usersList.map((u, i) => ({
+        name: u.full_name || u.username,
+        role: u.role,
+        spec: u.username,
+        cases: u.role === 'Investigator' ? Math.max(1, criticalCount) : (u.role === 'Admin' ? fraudAlertsCount : 0),
+        sla: i % 2 === 0 ? '9m' : '12m',
+        status: 'ACTIVE'
+      }))
+    : [
+        { name: 'Aarav Mehta', role: 'Senior Analyst', spec: 'GNN Ring & Mule Networks', cases: 14, sla: '12m', status: 'ACTIVE' },
+        { name: 'Priya Nair', role: 'Lead Investigator', spec: 'Cross-Border Wire / SWIFT', cases: 19, sla: '18m', status: 'HIGH LOAD' },
+        { name: 'Rohan Kulkarni', role: 'Fraud Specialist', spec: 'UPI & Instant Settlement', cases: 9, sla: '9m', status: 'ACTIVE' },
+        { name: 'Sneha Iyer', role: 'Forensic Analyst', spec: 'Account Takeover (ATO)', cases: 11, sla: '14m', status: 'ACTIVE' },
+        { name: 'Aditya Verma', role: 'Risk Officer', spec: 'Card-Not-Present (CNP)', cases: 7, sla: '11m', status: 'ACTIVE' }
+      ];
 
   const filteredAnalysts = analysts.filter(a => 
     a.name.toLowerCase().includes(teamSearch.toLowerCase()) ||
-    a.spec.toLowerCase().includes(teamSearch.toLowerCase())
+    a.spec.toLowerCase().includes(teamSearch.toLowerCase()) ||
+    a.role.toLowerCase().includes(teamSearch.toLowerCase())
   );
 
   // SVG Chart path generators for 24H, 7D, 30D
@@ -60,8 +79,15 @@ export default function BankAdminDashboard({
             CLUSTER // IN-MUM-CORE-01
           </span>
           <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-secondary)' }}>
-            WINDOW: REAL-TIME (IST)
+          <span style={{
+            fontSize: '0.72rem',
+            padding: '2px 8px',
+            borderRadius: '4px',
+            fontWeight: 700,
+            background: isLive ? 'rgba(94, 158, 130, 0.15)' : 'rgba(201, 154, 91, 0.15)',
+            color: isLive ? 'var(--color-safe)' : 'var(--color-warning)'
+          }}>
+            {isLive ? 'LIVE SQLITE + FASTAPI' : 'DEMO PREVIEW'}
           </span>
         </div>
 

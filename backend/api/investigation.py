@@ -195,3 +195,25 @@ def get_explainable_ai_report(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Explainable Report Error: {str(e)}"
         )
+
+
+@router.get("/network-graph")
+def get_fraud_network_graph(
+    current_user: dict = Depends(RoleChecker(["Investigator", "Admin"]))
+):
+    """Returns real suspicious account-merchant-device graph nodes and edges from SQLite."""
+    from backend.utils.helpers import get_db_connection
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT transaction_id, user_id, merchant_id, merchant_name, amount, location, device_id, fraud_score, status
+        FROM transactions
+        WHERE fraud_score >= 0.70 OR status IN ('Hold', 'Declined', 'Pending')
+        ORDER BY timestamp DESC LIMIT 12
+    """)
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return {
+        "status": "success",
+        "transactions": rows
+    }

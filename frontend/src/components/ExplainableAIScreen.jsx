@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
-export default function ExplainableAIScreen({ transactions = [] }) {
-  // Sample transactions if none provided
+export default function ExplainableAIScreen({ transactions = [], apiBase = '/api', token = '' }) {
+  // Sample transactions fallback when offline
   const demoTransactions = [
     {
       id: 'TX-8921-HYD',
@@ -48,35 +48,86 @@ export default function ExplainableAIScreen({ transactions = [] }) {
         { name: 'Customer KYC Compliance Status', rawValue: 'Full Aadhaar & PAN Verified', baseline: 'Compliant', shapValue: -0.05, direction: 'mitigating', rationale: 'Level-3 Verified account holder in good standing for 4+ years' },
         { name: 'Geographic Co-location', rawValue: 'Mumbai South Terminal', baseline: 'Mumbai Central', shapValue: +0.08, direction: 'risk', rationale: 'Slight deviation from home postal pin code (400001 vs 400050)' }
       ]
-    },
-    {
-      id: 'TX-5519-BLR',
-      timestamp: '2026-11-30 01:18:40 IST',
-      accountNumber: '•••• 2109',
-      customerName: 'Rohan Mehra',
-      amount: 14200,
-      currency: 'INR',
-      merchant: 'Swiggy Instamart Bangalore',
-      channel: 'UPI Intent',
-      riskScore: 0.12,
-      riskLevel: 'LOW',
-      baseValue: 0.08,
-      predictionValue: 0.12,
-      verdict: 'Legitimate Routine Transaction: Clean behavioral consistency profile',
-      features: [
-        { name: 'Merchant Category Match', rawValue: 'Daily Essentials / Groceries', baseline: 'Standard Pattern', shapValue: -0.04, direction: 'mitigating', rationale: 'Matches habitual weekly spend frequency and regular basket size' },
-        { name: 'Location Pin Consistency', rawValue: 'Indiranagar Bangalore (Home Geo)', baseline: 'Home Geo', shapValue: -0.06, direction: 'mitigating', rationale: 'GPS radius within 120m of historical residence anchor coordinates' },
-        { name: 'Biometric Face Match', rawValue: 'Face Match 99.4%', baseline: '> 95%', shapValue: -0.08, direction: 'mitigating', rationale: 'Passive liveness biometric authentication succeeded on native device' },
-        { name: 'Velocity Delta (1-hr)', rawValue: '1.2x baseline', baseline: '1.0x', shapValue: +0.02, direction: 'risk', rationale: 'Negligible variance from standard weekday transaction velocity' }
-      ]
     }
   ];
 
-  const [activeTxId, setActiveTxId] = useState('TX-8921-HYD');
+  const [activeTxId, setActiveTxId] = useState(transactions[0]?.transaction_id || 'TX_HOLD_FACE');
+  const [liveExplanation, setLiveExplanation] = useState(null);
+  const [loadingExplain, setLoadingExplain] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [reportExported, setReportExported] = useState(false);
 
-  const currentTx = demoTransactions.find(t => t.id === activeTxId) || demoTransactions[0];
+  const mapBackendExplainToView = (data) => {
+    const score = data.fraud_score || 0;
+    const shapEntries = Object.entries(data.shapley?.shap_values || {}).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+    const rationaleList = data.shapley?.explanations || [];
+    return {
+      id: data.transaction_id,
+      timestamp: data.timestamp ? new Date(data.timestamp * 1000).toLocaleString('en-IN') + ' IST' : 'Live',
+      accountNumber: data.user_id,
+      customerName: data.user_id,
+      amount: data.amount || 0,
+      currency: 'INR',
+      merchant: data.merchant_name || data.merchant_id,
+      channel: data.transaction_type || 'UPI',
+      riskScore: score,
+      riskLevel: score >= 0.85 ? 'CRITICAL' : (score >= 0.45 ? 'HIGH' : 'LOW'),
+      baseValue: data.shapley?.base_value ?? 0.45,
+      predictionValue: data.shapley?.prediction_value ?? score,
+      verdict: rationaleList[0] || `Status: ${data.status} (${data.label})`,
+      features: shapEntries.map(([name, val], i) => ({
+        name: name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+        rawValue: name === 'amount' ? `₹${(data.amount || 0).toLocaleString('en-IN')}` : (name === 'location_anomaly' ? data.location : 'Model Input'),
+        baseline: 'Historical Profile',
+        shapValue: Number(val),
+        direction: val >= 0 ? 'risk' : 'mitigating',
+        rationale: rationaleList[i] || `Computed Shapley contribution (${val >= 0 ? 'increases' : 'reduces'} fraud log-odds).`
+      }))
+    };
+  };
+
+  const fetchExplanation = async (txId) => {
+    if (!txId || !token) return;
+    const cleanId = txId.trim().toUpperCase();
+    setLoadingExplain(true);
+    setSearchError('');
+    try {
+      const res = await fetch(`${apiBase}/explain/${cleanId}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setLiveExplanation(mapBackendExplainToView(data));
+        setActiveTxId(cleanId);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setSearchError(err.detail || `Transaction ${cleanId} not found.`);
+      }
+    } catch {
+      setSearchError('Backend explainability service unavailable.');
+    } finally {
+      setLoadingExplain(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token && transactions.length > 0 && !liveExplanation) {
+      fetchExplanation(transactions[0].transaction_id);
+    }
+  }, [token, transactions.length]);
+
+  const selectorList = transactions.length > 0
+    ? transactions.slice(0, 4).map(t => ({
+        id: t.transaction_id,
+        amount: t.amount || 0,
+        riskLevel: (t.fraud_score || 0) >= 0.85 ? 'CRITICAL' : ((t.fraud_score || 0) >= 0.45 ? 'HIGH' : 'LOW')
+      }))
+    : demoTransactions;
+
+  const currentTx = (liveExplanation && liveExplanation.id === activeTxId)
+    ? liveExplanation
+    : (demoTransactions.find(t => t.id === activeTxId) || demoTransactions[0]);
 
   const handleExport = () => {
     setReportExported(true);
@@ -105,7 +156,9 @@ export default function ExplainableAIScreen({ transactions = [] }) {
               <span className="material-symbols-outlined" style={{ fontSize: '14px' }}>psychology</span>
               EXPLAINABLE NEURAL REASONING
             </span>
-            <span style={{ fontSize: '12px', color: 'var(--muted-blue-grey)', fontFamily: 'var(--font-mono)' }}>SHAP TreeExplainer v0.42</span>
+            <span style={{ fontSize: '12px', color: liveExplanation ? 'var(--color-safe)' : 'var(--muted-blue-grey)', fontFamily: 'var(--font-mono)' }}>
+              {liveExplanation ? 'LIVE SHAP EXPLAINER CONNECTED' : 'SHAP TreeExplainer v0.42'}
+            </span>
           </div>
           <h1 style={{ fontSize: '26px', fontWeight: 700, margin: 0, letterSpacing: '-0.02em', color: '#FFFFFF' }}>
             Explainable AI (SHAP) Intelligence Engine
@@ -159,11 +212,14 @@ export default function ExplainableAIScreen({ transactions = [] }) {
           <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--muted-blue-grey)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
             Active Investigation:
           </span>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            {demoTransactions.map(tx => (
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {selectorList.map(tx => (
               <button
                 key={tx.id}
-                onClick={() => setActiveTxId(tx.id)}
+                onClick={() => {
+                  setActiveTxId(tx.id);
+                  fetchExplanation(tx.id);
+                }}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -192,30 +248,60 @@ export default function ExplainableAIScreen({ transactions = [] }) {
           </div>
         </div>
 
-        {/* Search input for manual lookups */}
-        <div style={{ position: 'relative', minWidth: '260px' }}>
-          <span className="material-symbols-outlined" style={{ position: 'absolute', left: '10px', top: '9px', fontSize: '18px', color: 'var(--muted-blue-grey)' }}>
-            search
-          </span>
-          <input
-            type="text"
-            placeholder="Search Tx Hash or Account..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+        {/* Search input for manual backend lookups */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (searchTerm.trim()) fetchExplanation(searchTerm);
+          }}
+          style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '280px' }}
+        >
+          <div style={{ position: 'relative', flex: 1 }}>
+            <span className="material-symbols-outlined" style={{ position: 'absolute', left: '10px', top: '9px', fontSize: '18px', color: 'var(--muted-blue-grey)' }}>
+              search
+            </span>
+            <input
+              type="text"
+              placeholder="Lookup Tx ID (e.g. TX_HOLD_FACE)"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '8px 12px 8px 36px',
+                borderRadius: '8px',
+                background: 'var(--primary-dark)',
+                border: '1px solid var(--panel-border)',
+                color: 'var(--text-primary)',
+                fontSize: '13px',
+                outline: 'none',
+                fontFamily: 'var(--font-mono)',
+                textTransform: 'uppercase'
+              }}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loadingExplain}
             style={{
-              width: '100%',
-              padding: '8px 12px 8px 36px',
+              padding: '8px 14px',
               borderRadius: '8px',
-              background: 'var(--primary-dark)',
-              border: '1px solid var(--panel-border)',
-              color: 'var(--text-primary)',
-              fontSize: '13px',
-              outline: 'none',
-              fontFamily: 'var(--font-mono)'
+              background: 'var(--primary-accent)',
+              color: '#FFFFFF',
+              border: 'none',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer'
             }}
-          />
-        </div>
+          >
+            {loadingExplain ? '...' : 'Explain'}
+          </button>
+        </form>
       </div>
+      {searchError && (
+        <div style={{ marginBottom: '16px', padding: '10px 14px', borderRadius: '8px', background: 'rgba(196, 107, 118, 0.15)', color: 'var(--color-danger)', fontSize: '12px' }}>
+          {searchError}
+        </div>
+      )}
 
       {/* Target Transaction Profile & Probability Bar */}
       <div style={{ 
